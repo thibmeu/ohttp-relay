@@ -104,6 +104,10 @@ export function createApp(config: RelayConfig): RelayApp {
 			try {
 				upstream = await fetcher(config.gatewayUrl, {
 					method,
+					// A relay must not follow the gateway anywhere else: the client
+					// chose this gateway, and a redirect could steer its traffic to a
+					// host it never agreed to.
+					redirect: "manual",
 					headers: forwardHeaders(
 						contentType,
 						request.headers.get("Incremental") ?? undefined,
@@ -122,6 +126,23 @@ export function createApp(config: RelayConfig): RelayApp {
 					}),
 					{
 						status: 413,
+						headers: { ...cors, "Content-Type": "application/json" },
+					},
+				);
+			}
+
+			// Not passed through either: the Location would point the client at
+			// a target the relay never vetted. opaqueredirect covers runtimes
+			// that hide the 3xx behind status 0.
+			if (
+				upstream.type === "opaqueredirect" ||
+				(upstream.status >= 300 && upstream.status < 400)
+			) {
+				await upstream.body?.cancel();
+				return new Response(
+					JSON.stringify({ error: "Gateway responded with a redirect" }),
+					{
+						status: 502,
 						headers: { ...cors, "Content-Type": "application/json" },
 					},
 				);

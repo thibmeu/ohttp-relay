@@ -103,6 +103,19 @@ export function createRelayServer(config: RelayConfig) {
 				timeout: GATEWAY_TIMEOUT_MS,
 			},
 			(gatewayRes) => {
+				// http.request never follows redirects, but passing a 3xx through
+				// would hand the client a Location the relay never vetted.
+				const status = gatewayRes.statusCode ?? 502;
+				if (status >= 300 && status < 400) {
+					gatewayRes.resume();
+					send(
+						res,
+						502,
+						JSON.stringify({ error: "Gateway responded with a redirect" }),
+						"application/json",
+					);
+					return;
+				}
 				res.writeHead(gatewayRes.statusCode ?? 502, gatewayRes.statusMessage, {
 					...stripHopByHop(gatewayRes.headers),
 					...cors,

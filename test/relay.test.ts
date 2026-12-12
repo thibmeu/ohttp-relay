@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { MediaType } from "ohttp-ts";
 import { describe, expect, it } from "vitest";
 import { configFromEnv, createApp } from "../src/relay.ts";
@@ -110,6 +112,42 @@ describe("relay", () => {
 			}),
 		);
 		expect(res.status).toBe(413);
+	});
+
+	// Real fetch against a real server: the default redirect: "follow" would
+	// quietly land on /elsewhere and return its 200.
+	it("does not follow a gateway redirect and answers 502", async () => {
+		let followed = false;
+		const gateway = createServer((req, res) => {
+			req.resume();
+			if (req.url === "/elsewhere") followed = true;
+			res.writeHead(req.url === "/elsewhere" ? 200 : 307, {
+				Location: "/elsewhere",
+			});
+			res.end("gateway-body");
+		});
+		await new Promise<void>((ok) => gateway.listen(0, "127.0.0.1", ok));
+		const { port } = gateway.address() as AddressInfo;
+		try {
+			const app = createApp({
+				...config,
+				gatewayUrl: `http://127.0.0.1:${port}/ohttp`,
+			});
+			const res = await app.fetch(
+				new Request("https://relay/ohttp", {
+					method: "POST",
+					headers: { "Content-Type": MediaType.REQUEST },
+					body: "x",
+				}),
+			);
+			expect(followed).toBe(false);
+			expect(res.status).toBe(502);
+			expect(res.headers.get("Location")).toBeNull();
+			expect(res.headers.get("Content-Type")).toBe("application/json");
+			expect(await res.text()).not.toContain("gateway-body");
+		} finally {
+			gateway.close();
+		}
 	});
 
 	it("strips identifying headers before forwarding to the gateway", async () => {
