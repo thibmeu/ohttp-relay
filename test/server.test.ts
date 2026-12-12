@@ -276,6 +276,32 @@ describe("node server", () => {
 		}
 	});
 
+	it("answers a gateway redirect with 502 instead of passing it on", async () => {
+		const moved = createServer((req, res) => {
+			req.resume();
+			req.on("end", () => {
+				res.writeHead(307, { Location: "https://elsewhere.example/" });
+				res.end("gateway-body");
+			});
+		});
+		try {
+			await withRelay({ gatewayUrl: await listen(moved) }, async (base) => {
+				const res = await fetch(base, {
+					method: "POST",
+					headers: { "Content-Type": MediaType.REQUEST },
+					body: "x",
+					redirect: "manual",
+				});
+				expect(res.status).toBe(502);
+				expect(res.headers.get("Location")).toBeNull();
+				expect(res.headers.get("Content-Type")).toBe("application/json");
+				expect(await res.text()).not.toContain("gateway-body");
+			});
+		} finally {
+			moved.close();
+		}
+	});
+
 	it("destroys the gateway leg when the client hangs up", async () => {
 		let opened = 0;
 		let droppedByRelay = 0;
